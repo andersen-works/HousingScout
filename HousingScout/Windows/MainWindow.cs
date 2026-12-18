@@ -49,6 +49,7 @@ internal sealed class MainWindow : Window
             return;
 
         Tab("空き区画", DrawPlots);
+        Tab("スイープ", DrawSweep);
         Tab("巡回", DrawPatrol);
         Tab("設定", DrawSettings);
     }
@@ -74,7 +75,10 @@ internal sealed class MainWindow : Window
         {
             using (ImRaii.Disabled(!plugin.Observer.WardHookReady))
             {
-                if (ImGui.Button("区画一覧をスイープ"))
+                if (ImGui.Button("全地区をスイープ"))
+                    runner.Start("全地区のスイープ", plugin.Scout.SweepAll());
+                ImGui.SameLine();
+                if (ImGui.Button("この住宅街をスイープ"))
                     runner.Start("区画一覧のスイープ", plugin.Scout.Sweep());
             }
 
@@ -230,6 +234,29 @@ internal sealed class MainWindow : Window
         }
 
         return sb.ToString();
+    }
+
+    private void DrawSweep()
+    {
+        ImGui.TextWrapped("「全地区をスイープ」は、選んだ地区の国（リムサ・グリダニア・ウルダハ・クガネ・イシュガルド）へ Lifestream でテレポし、エーテライトの「住宅街へ移動」→「区画を指定して移動」で区画一覧を開いて、1～30区を順に記録します。今いるワールドが対象です。");
+        ImGui.Spacing();
+        ImGui.Text("スイープする地区（何も選ばなければ全地区）");
+        foreach (var district in Districts.All)
+        {
+            var on = Config.SweepDistricts.Contains(district.Territory);
+            if (ImGui.Checkbox($"{Districts.Name(district.Territory)}##s", ref on))
+            {
+                if (on)
+                    Config.SweepDistricts.Add(district.Territory);
+                else
+                    Config.SweepDistricts.Remove(district.Territory);
+                Config.Save();
+            }
+
+            ImGui.SameLine();
+        }
+
+        ImGui.NewLine();
     }
 
     private void DrawPatrol()

@@ -15,6 +15,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>巡回で、この分数以内に自分で看板を確認した区画は飛ばす。</summary>
     public int SkipCheckedWithinMinutes { get; set; } = 60;
 
+    /// <summary>「全地区をスイープ」で回る地区（TerritoryType）。空なら全地区。</summary>
+    public List<ushort> SweepDistricts { get; set; } = new();
+
     /// <summary>巡回する地区（TerritoryType）。空なら全地区。</summary>
     public List<ushort> PatrolDistricts { get; set; } = new();
 

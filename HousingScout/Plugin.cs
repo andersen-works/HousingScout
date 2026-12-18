@@ -60,7 +60,7 @@ public sealed class Plugin : IDalamudPlugin
         mainWindow = new MainWindow(this);
         windowSystem.AddWindow(mainWindow);
 
-        const string help = "ウィンドウを開閉します。sweep: 区画一覧をスイープ / patrol: 看板を巡回 / stop: 停止 / paissa: PaissaDB から読み込み";
+        const string help = "ウィンドウを開閉します。sweep: 今いる住宅街をスイープ / sweepall: 全地区をスイープ / patrol: 看板を巡回 / stop: 停止 / paissa: PaissaDB から読み込み";
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand) { HelpMessage = help });
         CommandManager.AddHandler(ShortCommandName, new CommandInfo(OnCommand) { HelpMessage = help });
 
@@ -153,6 +153,9 @@ public sealed class Plugin : IDalamudPlugin
         {
             case "sweep":
                 Runner.Start("区画一覧のスイープ", Scout.Sweep());
+                break;
+            case "sweepall":
+                Runner.Start("全地区のスイープ", Scout.SweepAll());
                 break;
             case "patrol":
                 Runner.Start("看板の巡回", Scout.Patrol());
