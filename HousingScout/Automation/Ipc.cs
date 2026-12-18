@@ -43,6 +43,10 @@ internal static class Ipc
     public static bool Teleport(uint aetheryte) =>
         Pi.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport").InvokeFunc(aetheryte, 0);
 
+    /// <summary>住宅街の簡易エーテライトで移動します（近くのエーテライトまでは Lifestream が近づきます）。</summary>
+    public static bool HousingAethernetTeleport(uint housingAethernetRow) =>
+        Pi.GetIpcSubscriber<uint, bool>("Lifestream.HousingAethernetTeleportById").InvokeFunc(housingAethernetRow);
+
     public static bool LifestreamBusy() => Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc();
 
     public static void AbortLifestream() => Quietly(() => Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction());

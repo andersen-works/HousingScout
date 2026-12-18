@@ -11,7 +11,7 @@ using Lumina.Excel.Sheets;
 namespace HousingScout.Automation;
 
 /// <summary>区画一覧のスイープと、看板の巡回。</summary>
-internal sealed class Scout
+internal sealed partial class Scout
 {
     private readonly Plugin plugin;
 
@@ -140,7 +140,7 @@ internal sealed class Scout
             yield break;
 
         yield return GameUtil.WaitFor(() => !GameUtil.Busy, 60, "行動可能になるまでの待機");
-        var aetheryte = GameUtil.NearestAetheryte(preferredAetheryte)
+        var aetheryte = GameUtil.NearestAetheryte(preferredAetheryte, Districts.IsResidential(GameUtil.Territory) ? HousingNav.MainAetheryte(GameUtil.Territory) : null)
             ?? throw new InvalidOperationException("近くにエーテライトが見つかりません。");
         // 調べられる距離は、住宅街のエーテライトが約4.6、国のエーテライトが約11
         var inResidential = Districts.IsResidential(GameUtil.Territory);
@@ -325,14 +325,16 @@ internal sealed class Scout
         yield return GameUtil.WaitFor(() => !GameUtil.Busy && Plugin.Objects.LocalPlayer != null, 120, "行動可能になるまでの待機");
 
         var entrance = Ipc.PlotEntrance(target.Territory, target.Plot);
-        var sameSide = GameUtil.Territory == target.Territory &&
-                       GameUtil.CurrentWard == target.Ward &&
-                       GameUtil.InSubdivision == target.Plot >= 30;
-
-        // 同じ区の同じ側にいれば歩くだけ。そうでなければ Lifestream で区画まで移動
+        // 同じワールド・同じ地区なら、テレポせずに区画移動・簡易エーテライト・徒歩で移動する
         var walked = false;
-        if (sameSide && entrance is { } e)
-            yield return GameUtil.WalkTo(Runner, e, 3f, r => walked = r);
+        var sameArea = entrance != null && GameUtil.Territory == target.Territory && GameUtil.CurrentWorld == target.World;
+        if (sameArea && GameUtil.CurrentWard != target.Ward)
+            yield return ChangeWard(target.Territory, target.Ward, _ => { });
+        if (sameArea && GameUtil.Territory == target.Territory && GameUtil.CurrentWard == target.Ward)
+        {
+            var sameSide = GameUtil.InSubdivision == target.Plot >= 30;
+            yield return MoveWithinWard(target.Territory, entrance!.Value, sameSide, 3f, r => walked = r);
+        }
 
         if (!walked)
         {
