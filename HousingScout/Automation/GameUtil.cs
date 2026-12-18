@@ -149,13 +149,17 @@ internal static class GameUtil
     }
 
     /// <summary>近くのエーテライト。国ではエーテライト本体（行IDが一致するもの）を優先します。</summary>
-    public static IGameObject? NearestAetheryte(uint preferredId = 0)
+    public static IGameObject? NearestAetheryte(uint preferredId = 0, Vector3? preferredPosition = null)
     {
         var candidates = Plugin.Objects
             .Where(o => o.ObjectKind == ObjectKind.Aetheryte && o.IsTargetable)
             .OrderBy(o => Distance(o.Position))
             .ToList();
-        return candidates.FirstOrDefault(o => preferredId != 0 && o.BaseId == preferredId) ?? candidates.FirstOrDefault();
+        return candidates.FirstOrDefault(o => preferredId != 0 && o.BaseId == preferredId)
+               ?? (preferredPosition is { } p
+                   ? candidates.Where(o => Vector3.Distance(o.Position, p) < 15f).OrderBy(o => Vector3.Distance(o.Position, p)).FirstOrDefault()
+                   : null)
+               ?? candidates.FirstOrDefault();
     }
 
     /// <summary>anchor の近くにある看板（イベントオブジェクト）。</summary>
