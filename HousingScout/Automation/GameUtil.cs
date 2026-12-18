@@ -98,7 +98,7 @@ internal static class GameUtil
         Plugin.Objects.LocalPlayer is { } player ? Vector3.Distance(player.Position, point) : float.MaxValue;
 
     /// <summary>vnavmesh で近くまで歩きます。届かなければ false。</summary>
-    public static IEnumerator WalkTo(Runner runner, Vector3 destination, float range, Action<bool> result)
+    public static IEnumerator WalkTo(Runner runner, Vector3 destination, float range, Action<bool> result, double timeoutSeconds = 90)
     {
         runner.OnExit(Ipc.StopMoving);
         if (Distance(destination) <= range + 0.5f)
@@ -114,8 +114,37 @@ internal static class GameUtil
             yield break;
         }
 
+        // 段差・柵などで進めなくなったら（2.5秒で0.4m未満しか動かない）止める。全体でも timeout 秒まで
         yield return Delay(0.5);
-        yield return WaitFor(() => !Ipc.Moving(), 180, "移動");
+        var until = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        var checkAt = DateTime.UtcNow.AddSeconds(2.5);
+        var lastPos = Plugin.Objects.LocalPlayer?.Position ?? Vector3.Zero;
+        while (Ipc.Moving())
+        {
+            if (DateTime.UtcNow > until)
+            {
+                Plugin.Log.Information($"移動を打ち切り（時間切れ、残り {Distance(destination):0.0}m）");
+                break;
+            }
+
+            if (DateTime.UtcNow >= checkAt)
+            {
+                var pos = Plugin.Objects.LocalPlayer?.Position ?? lastPos;
+                if (Vector3.Distance(pos, lastPos) < 0.4f)
+                {
+                    Plugin.Log.Information($"移動を打ち切り（進めない、残り {Distance(destination):0.0}m）");
+                    break;
+                }
+
+                lastPos = pos;
+                checkAt = DateTime.UtcNow.AddSeconds(2.5);
+            }
+
+            yield return null;
+        }
+
+        Ipc.StopMoving();
+        yield return Delay(0.3);
         result(Distance(destination) <= range + 3f);
     }
 
