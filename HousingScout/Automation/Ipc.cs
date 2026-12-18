@@ -40,6 +40,9 @@ internal static class Ipc
             .InvokeAction(entry);
     }
 
+    public static bool Teleport(uint aetheryte) =>
+        Pi.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport").InvokeFunc(aetheryte, 0);
+
     public static bool LifestreamBusy() => Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc();
 
     public static void AbortLifestream() => Quietly(() => Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction());

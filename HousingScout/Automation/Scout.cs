@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HousingScout.Data;
 using HousingScout.Game;
+using ECommons.ExcelServices.Sheets;
 using Lumina.Excel.Sheets;
 
 namespace HousingScout.Automation;
@@ -19,55 +20,167 @@ internal sealed class Scout
     private Configuration Config => plugin.Configuration;
 
     private static string GoToWardText =>
-        Plugin.DataManager.GetExcelSheet<Addon>().GetRowOrDefault(6349)?.Text.ToString().Trim() ?? "区画を指定して移動";
+        Plugin.DataManager.GetExcelSheet<Addon>().GetRowOrDefault(6349)?.Text.ExtractText().Trim() is { Length: > 0 } t
+            ? t
+            : "区画を指定して移動";
+
+    /// <summary>エーテライトのメニューの「住宅街へ移動」。</summary>
+    private static string[] ResidentialDistrictTexts
+    {
+        get
+        {
+            var list = new List<string>();
+            try
+            {
+                var row = Plugin.DataManager.GetExcelSheet<QuestDialogueText>(name: "transport/Aetheryte")?.GetRowOrDefault(2);
+                if (row?.Value.ExtractText().Trim() is { Length: > 0 } text)
+                    list.Add(text);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.Debug(ex, "transport/Aetheryte");
+            }
+
+            list.AddRange(["住宅街", "Residential District"]);
+            return list.ToArray();
+        }
+    }
 
     // ------------------------------------------------------------------
     // 区画一覧のスイープ
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// 区画一覧（エーテライトの「区画を指定して移動」）で 1～30 区を順に表示し、空き区画を記録します。
-    /// 一覧が開いていなければ、住宅街の近くのエーテライトから開きます。
+    /// 今いる場所で区画一覧を開いてスイープします。一覧が開いていなければ、住宅街の中の近くのエーテライトから開きます。
     /// </summary>
     public IEnumerator Sweep()
     {
-        if (!plugin.Observer.WardHookReady)
-            throw new InvalidOperationException("区画一覧の読み取りが使えません（パッチで変わった可能性があります）。");
-
+        CheckWardHook();
         if (!GameUtil.IsOpen("HousingSelectBlock"))
         {
             if (!Districts.IsResidential(GameUtil.Territory))
-                throw new InvalidOperationException("住宅街の中で実行するか、エーテライトの「区画を指定して移動」を開いてから実行してください。");
-
-            yield return GameUtil.WaitFor(() => !GameUtil.Busy, 60, "行動可能になるまでの待機");
-            var aetheryte = GameUtil.NearestAetheryte()
-                ?? throw new InvalidOperationException("近くにエーテライトが見つかりません。");
-            if (GameUtil.Distance(aetheryte.Position) > 6f)
-            {
-                var reached = false;
-                yield return GameUtil.WalkTo(Runner, aetheryte.Position, 3.5f, r => reached = r);
-                if (!reached)
-                    throw new InvalidOperationException("エーテライトまで移動できませんでした。");
-            }
-
-            GameUtil.Interact(aetheryte);
-            yield return GameUtil.WaitFor(() => GameUtil.IsOpen("SelectString"), 10, "エーテライトのメニュー");
-            yield return GameUtil.Delay(0.3);
-            var label = GoToWardText;
-            if (!GameUtil.SelectString(label))
-            {
-                GameUtil.Close("SelectString");
-                throw new InvalidOperationException($"メニューに「{label}」が見つかりません。");
-            }
-
-            yield return GameUtil.WaitFor(() => GameUtil.IsOpen("HousingSelectBlock"), 10, "区画一覧");
+                throw new InvalidOperationException("住宅街の中で実行するか、「全地区をスイープ」を使ってください。");
+            yield return OpenWardListHere();
         }
 
+        yield return SweepWards();
+    }
+
+    /// <summary>選んだ地区を順に、各国のエーテライトへテレポして区画一覧を開き、スイープします。</summary>
+    public IEnumerator SweepAll()
+    {
+        CheckWardHook();
+        if (!Ipc.Loaded("Lifestream") || !Ipc.Loaded("vnavmesh"))
+            throw new InvalidOperationException("Lifestream と vnavmesh を有効にしてください。");
+
+        var districts = Districts.All
+            .Where(d => Config.SweepDistricts.Count == 0 || Config.SweepDistricts.Contains(d.Territory))
+            .ToList();
+        // 今いる地区（またはその国）から始めると移動が減る
+        districts = districts
+            .OrderBy(d => d.Territory == GameUtil.Territory || CityTerritory(d) == GameUtil.Territory ? 0 : 1)
+            .ToList();
+
+        Runner.Report($"{districts.Count} 地区をスイープします。");
+        foreach (var district in districts)
+        {
+            Runner.Status = $"{Districts.Name(district.Territory)} へ移動中";
+            if (GameUtil.Territory == district.Territory)
+            {
+                yield return OpenWardListHere();
+            }
+            else
+            {
+                yield return TravelToCity(district);
+                yield return OpenWardListHere();
+            }
+
+            yield return SweepWards();
+            yield return GameUtil.Delay(1.0);
+        }
+
+        Runner.Report("全地区のスイープが終わりました。");
+    }
+
+    private void CheckWardHook()
+    {
+        if (!plugin.Observer.WardHookReady)
+            throw new InvalidOperationException("区画一覧の読み取りが使えません（パッチで変わった可能性があります）。");
+    }
+
+    /// <summary>地区に対応する国のエーテライト（Lifestream の値はエーテライトの行IDと同じ）があるエリア。</summary>
+    private static ushort CityTerritory(District district) =>
+        (ushort)(Plugin.DataManager.GetExcelSheet<Aetheryte>().GetRowOrDefault((uint)district.LifestreamCity)?.Territory.RowId ?? 0);
+
+    private IEnumerator TravelToCity(District district)
+    {
+        var city = CityTerritory(district);
+        if (city == 0)
+            throw new InvalidOperationException($"{Districts.Name(district.Territory)} のエーテライトが見つかりません。");
+        if (GameUtil.Territory == city)
+            yield break;
+
+        yield return GameUtil.WaitFor(() => !GameUtil.Busy && !Ipc.LifestreamBusy(), 120, "行動可能になるまでの待機");
+        Runner.OnExit(Ipc.AbortLifestream);
+        if (!Ipc.Teleport((uint)district.LifestreamCity))
+            throw new InvalidOperationException("テレポできませんでした（ギル不足など）。");
+        yield return GameUtil.WaitFor(
+            () => GameUtil.Territory == city && !GameUtil.Between && Plugin.Objects.LocalPlayer != null,
+            90,
+            "テレポ");
+        yield return GameUtil.WaitFor(() => !GameUtil.Busy, 30, "テレポ後の待機");
+        yield return GameUtil.Delay(1.5);
+    }
+
+    /// <summary>近くのエーテライトを調べ、「住宅街へ移動」→「区画を指定して移動」で区画一覧を開きます。</summary>
+    private IEnumerator OpenWardListHere()
+    {
+        if (GameUtil.IsOpen("HousingSelectBlock"))
+            yield break;
+
+        yield return GameUtil.WaitFor(() => !GameUtil.Busy, 60, "行動可能になるまでの待機");
+        var aetheryte = GameUtil.NearestAetheryte()
+            ?? throw new InvalidOperationException("近くにエーテライトが見つかりません。");
+        if (GameUtil.Distance(aetheryte.Position) > 6f)
+        {
+            var reached = false;
+            yield return GameUtil.WalkTo(Runner, aetheryte.Position, 4f, r => reached = r);
+            if (!reached)
+                throw new InvalidOperationException("エーテライトまで移動できませんでした。");
+        }
+
+        GameUtil.Interact(aetheryte);
+        var goToWard = GoToWardText;
+        var residential = ResidentialDistrictTexts;
+        var until = DateTime.UtcNow.AddSeconds(20);
+        var nextClick = DateTime.MinValue;
+        while (!GameUtil.IsOpen("HousingSelectBlock"))
+        {
+            if (DateTime.UtcNow > until)
+            {
+                GameUtil.Close("SelectString");
+                throw new InvalidOperationException($"エーテライトのメニューから「{goToWard}」を開けませんでした。");
+            }
+
+            if (DateTime.UtcNow >= nextClick && GameUtil.IsOpen("SelectString"))
+            {
+                // 「区画を指定して移動」があれば選び、無ければ「住宅街へ移動」を選ぶ
+                if (GameUtil.SelectString(goToWard) || residential.Any(GameUtil.SelectString))
+                    nextClick = DateTime.UtcNow.AddSeconds(1.0);
+            }
+
+            yield return null;
+        }
+    }
+
+    /// <summary>開いている区画一覧で 1～30 区を順に表示し、空き区画を記録します。</summary>
+    private IEnumerator SweepWards()
+    {
         Runner.OnExit(() => GameUtil.Close("HousingSelectBlock"));
-        Runner.Status = "区画一覧をスイープ中";
         yield return GameUtil.Delay(0.5);
 
         var missed = new List<int>();
+        ushort territory = 0;
         for (var ward = 0; ward < 30; ward++)
         {
             Runner.Status = $"区画一覧をスイープ中（{ward + 1}/30 区）";
@@ -84,14 +197,17 @@ internal sealed class Scout
                     r => got = r);
             }
 
-            if (!got)
+            if (got)
+                territory = plugin.LastWard!.Value.Territory;
+            else
                 missed.Add(ward + 1);
             yield return GameUtil.Delay(0.4);
         }
 
         GameUtil.Close("HousingSelectBlock");
-        var territory = plugin.LastWard?.Territory ?? GameUtil.Territory;
-        var open = plugin.Store.Snapshot().Count(p => p.Territory == territory && p.World == GameUtil.CurrentWorld);
+        yield return GameUtil.WaitFor(() => !GameUtil.IsOpen("HousingSelectBlock"), 5, "区画一覧を閉じる");
+        var world = GameUtil.CurrentWorld;
+        var open = plugin.Store.Snapshot().Count(p => p.Territory == territory && p.World == world);
         Runner.Report($"{Districts.Name(territory)} のスイープ完了：空き {open} 区画" +
                       (missed.Count > 0 ? $"（取得できなかった区: {string.Join(",", missed)}）" : string.Empty));
     }
