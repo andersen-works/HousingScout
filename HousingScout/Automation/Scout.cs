@@ -92,7 +92,7 @@ internal sealed class Scout
             else
             {
                 yield return TravelToCity(district);
-                yield return OpenWardListHere();
+                yield return OpenWardListHere((uint)district.LifestreamCity);
             }
 
             yield return SweepWards();
@@ -133,33 +133,55 @@ internal sealed class Scout
     }
 
     /// <summary>近くのエーテライトを調べ、「住宅街へ移動」→「区画を指定して移動」で区画一覧を開きます。</summary>
-    private IEnumerator OpenWardListHere()
+    private IEnumerator OpenWardListHere(uint preferredAetheryte = 0)
     {
         if (GameUtil.IsOpen("HousingSelectBlock"))
             yield break;
 
         yield return GameUtil.WaitFor(() => !GameUtil.Busy, 60, "行動可能になるまでの待機");
-        var aetheryte = GameUtil.NearestAetheryte()
+        var aetheryte = GameUtil.NearestAetheryte(preferredAetheryte)
             ?? throw new InvalidOperationException("近くにエーテライトが見つかりません。");
-        if (GameUtil.Distance(aetheryte.Position) > 6f)
+        // 調べられる距離は、住宅街のエーテライトが約4.6、国のエーテライトが約11
+        var inResidential = Districts.IsResidential(GameUtil.Territory);
+        var maxDistance = inResidential ? 4.0f : 8.0f;
+        if (GameUtil.Distance(aetheryte.Position) > maxDistance)
         {
             var reached = false;
-            yield return GameUtil.WalkTo(Runner, aetheryte.Position, 4f, r => reached = r);
-            if (!reached)
-                throw new InvalidOperationException("エーテライトまで移動できませんでした。");
+            yield return GameUtil.WalkTo(Runner, aetheryte.Position, inResidential ? 2.5f : 5f, r => reached = r);
+            if (!reached || GameUtil.Distance(aetheryte.Position) > maxDistance + 1f)
+                throw new InvalidOperationException($"エーテライトまで移動できませんでした（残り {GameUtil.Distance(aetheryte.Position):0.0}m）。");
         }
 
-        GameUtil.Interact(aetheryte);
+        if (GameUtil.Mounted)
+        {
+            GameUtil.Dismount();
+            yield return GameUtil.WaitFor(() => !GameUtil.Mounted, 10, "マウントから降りる");
+            yield return GameUtil.Delay(0.5);
+        }
+
         var goToWard = GoToWardText;
         var residential = ResidentialDistrictTexts;
         var until = DateTime.UtcNow.AddSeconds(20);
         var nextClick = DateTime.MinValue;
+        var nextInteract = DateTime.MinValue;
+        var interacts = 0;
         while (!GameUtil.IsOpen("HousingSelectBlock"))
         {
             if (DateTime.UtcNow > until)
             {
                 GameUtil.Close("SelectString");
-                throw new InvalidOperationException($"エーテライトのメニューから「{goToWard}」を開けませんでした。");
+                throw new InvalidOperationException(interacts > 0 && !GameUtil.IsOpen("SelectString")
+                    ? $"エーテライトを調べられませんでした（距離 {GameUtil.Distance(aetheryte.Position):0.0}m、名前 {aetheryte.Name.TextValue}）。"
+                    : $"エーテライトのメニューから「{goToWard}」を開けませんでした。");
+            }
+
+            // メニューがまだ出ていなければ、ターゲットしてから調べる（1.5秒ごとに再試行）
+            if (!GameUtil.IsOpen("SelectString") && !GameUtil.Busy && DateTime.UtcNow >= nextInteract && interacts < 5)
+            {
+                Plugin.Targets.Target = aetheryte;
+                GameUtil.Interact(aetheryte);
+                interacts++;
+                nextInteract = DateTime.UtcNow.AddSeconds(1.5);
             }
 
             if (DateTime.UtcNow >= nextClick && GameUtil.IsOpen("SelectString"))
