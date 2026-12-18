@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Author>Andersen</Author>
+    <Name>Housing Scout</Name>
+    <Punchline>ハウスの空き区画と抽選の入札数を集めて一覧にします。</Punchline>
+    <Description>住宅街の区画一覧から空き区画を記録し、空き区画の看板を自動で巡回して入札数を集めます。外部サーバーへは何も送信しません（PaissaDB の票数は設定で読み込みのみ）。</Description>
+    <Tags>housing;lottery;automation</Tags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ECommons" Version="3.2.1.28" />
+  </ItemGroup>
+</Project>
