@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using HousingScout.Data;
 using HousingScout.Game;
 using ECommons.ExcelServices.Sheets;
@@ -143,12 +144,12 @@ internal sealed class Scout
             ?? throw new InvalidOperationException("近くにエーテライトが見つかりません。");
         // 調べられる距離は、住宅街のエーテライトが約4.6、国のエーテライトが約11
         var inResidential = Districts.IsResidential(GameUtil.Territory);
-        var maxDistance = inResidential ? 4.0f : 8.0f;
+        // （クガネのように台の上にあるものは近くまで歩けないので、届く距離ならその場で調べる）
+        var maxDistance = inResidential ? 4.4f : 10.5f;
         if (GameUtil.Distance(aetheryte.Position) > maxDistance)
         {
-            var reached = false;
-            yield return GameUtil.WalkTo(Runner, aetheryte.Position, inResidential ? 2.5f : 5f, r => reached = r);
-            if (!reached || GameUtil.Distance(aetheryte.Position) > maxDistance + 1f)
+            yield return GameUtil.WalkTo(Runner, aetheryte.Position, inResidential ? 2.5f : 6f, _ => { }, 60);
+            if (GameUtil.Distance(aetheryte.Position) > maxDistance + 0.5f)
                 throw new InvalidOperationException($"エーテライトまで移動できませんでした（残り {GameUtil.Distance(aetheryte.Position):0.0}m）。");
         }
 
@@ -360,19 +361,42 @@ internal sealed class Scout
             yield break;
         }
 
-        var near = false;
-        yield return GameUtil.WalkTo(Runner, placard.Position, 2.5f, r => near = r);
-        if (!near)
+        // 看板の前は階段や柵で塞がっていることがあるので、道側（区画の入口の方向）から近づく。
+        // 進めなくなったら止まり、届く距離ならそこから調べる。だめなら看板そのものへ向かって再挑戦
+        var approaches = new List<(Vector3 Point, float Range)>();
+        if (entrance is { } ent)
         {
-            Runner.Report($"{target.Ward + 1}区{target.Plot + 1}番地の看板まで移動できませんでした。");
+            var dir = new Vector3(ent.X - placard.Position.X, 0, ent.Z - placard.Position.Z);
+            if (dir.LengthSquared() > 0.01f)
+                approaches.Add((placard.Position + Vector3.Normalize(dir) * 2.0f, 1.0f));
+        }
+
+        approaches.Add((placard.Position, 2.0f));
+
+        var got = false;
+        foreach (var (point, range) in approaches)
+        {
+            yield return GameUtil.WalkTo(Runner, point, range, _ => { }, 45);
+            if (GameUtil.Distance(placard.Position) > 6f)
+                continue;
+
+            var since = DateTime.UtcNow;
+            Plugin.Targets.Target = placard;
+            GameUtil.Interact(placard);
+            yield return GameUtil.WaitSoft(() => plugin.LastPlacard is { } last && last.At >= since, 5, r => got = r);
+            if (got)
+                break;
+            GameUtil.Close("SelectString");
+            GameUtil.Close("Talk");
+        }
+
+        if (!got && GameUtil.Distance(placard.Position) > 6f)
+        {
+            Runner.Report($"{target.Ward + 1}区{target.Plot + 1}番地の看板まで移動できませんでした（残り {GameUtil.Distance(placard.Position):0.0}m）。");
             result(false);
             yield break;
         }
 
-        var since = DateTime.UtcNow;
-        GameUtil.Interact(placard);
-        var got = false;
-        yield return GameUtil.WaitSoft(() => plugin.LastPlacard is { } last && last.At >= since, 10, r => got = r);
         yield return GameUtil.Delay(0.5);
         GameUtil.Close("HousingSignBoard");
         GameUtil.Close("SelectString");
