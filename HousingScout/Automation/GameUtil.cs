@@ -28,6 +28,12 @@ internal static class GameUtil
         Plugin.Condition[ConditionFlag.Casting] ||
         Plugin.Condition[ConditionFlag.InCombat];
 
+    public static bool Mounted => Plugin.Condition[ConditionFlag.Mounted];
+
+    /// <summary>マウントから降ります（一般アクション「降りる」）。</summary>
+    public static unsafe void Dismount() =>
+        ActionManager.Instance()->UseAction(ActionType.GeneralAction, 23);
+
     public static uint CurrentWorld => Plugin.Objects.LocalPlayer?.CurrentWorld.RowId ?? 0;
 
     public static ushort Territory => (ushort)Plugin.ClientState.TerritoryType;
@@ -113,10 +119,15 @@ internal static class GameUtil
         result(Distance(destination) <= range + 3f);
     }
 
-    public static IGameObject? NearestAetheryte() => Plugin.Objects
-        .Where(o => o.ObjectKind == ObjectKind.Aetheryte && o.IsTargetable)
-        .OrderBy(o => Distance(o.Position))
-        .FirstOrDefault();
+    /// <summary>近くのエーテライト。国ではエーテライト本体（行IDが一致するもの）を優先します。</summary>
+    public static IGameObject? NearestAetheryte(uint preferredId = 0)
+    {
+        var candidates = Plugin.Objects
+            .Where(o => o.ObjectKind == ObjectKind.Aetheryte && o.IsTargetable)
+            .OrderBy(o => Distance(o.Position))
+            .ToList();
+        return candidates.FirstOrDefault(o => preferredId != 0 && o.BaseId == preferredId) ?? candidates.FirstOrDefault();
+    }
 
     /// <summary>anchor の近くにある看板（イベントオブジェクト）。</summary>
     public static IGameObject? FindPlacard(Vector3 anchor, string nameFilter, float radius = 20f) => Plugin.Objects
