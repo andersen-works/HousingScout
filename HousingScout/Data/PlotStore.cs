@@ -198,6 +198,24 @@ internal sealed class PlotStore
         }
     }
 
+    /// <summary>この時刻より前にしか確認していない記録（前の回の記録）を消します。消した数を返します。</summary>
+    public int PruneBefore(DateTime utc)
+    {
+        lock (gate)
+        {
+            var old = plots.Values
+                .Where(p => (p.WardSeenUtc ?? DateTime.MinValue) < utc && (p.EntriesSeenUtc ?? DateTime.MinValue) < utc)
+                .Select(p => p.Key)
+                .ToList();
+            if (old.Count == 0)
+                return 0;
+            foreach (var key in old)
+                plots.Remove(key);
+            Changed();
+            return old.Count;
+        }
+    }
+
     public void Remove(PlotRecord record)
     {
         lock (gate)
