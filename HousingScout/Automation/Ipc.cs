@@ -13,15 +13,30 @@ internal static class Ipc
         Pi.InstalledPlugins.Any(p => p.InternalName == internalName && p.IsLoaded);
 
     // ---- vnavmesh ----
-    public static bool NavReady() => Pi.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady").InvokeFunc();
+    // vnavmesh はエリア移動直後などナビメッシュを作り直している間に例外を投げることがあるため、
+    // すべて例外を握りつぶして「準備できていない／動いていない」として扱う
+    public static bool NavReady() => Safe(() => Pi.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady").InvokeFunc());
 
-    public static bool MoveCloseTo(Vector3 destination, float range) =>
+    public static bool MoveCloseTo(Vector3 destination, float range) => Safe(() =>
         Pi.GetIpcSubscriber<Vector3, bool, float, bool>("vnavmesh.SimpleMove.PathfindAndMoveCloseTo")
-            .InvokeFunc(destination, false, range);
+            .InvokeFunc(destination, false, range));
 
-    public static bool Moving() =>
+    public static bool Moving() => Safe(() =>
         Pi.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress").InvokeFunc() ||
-        Pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning").InvokeFunc();
+        Pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning").InvokeFunc());
+
+    private static bool Safe(Func<bool> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Debug(ex, "IPC call failed");
+            return false;
+        }
+    }
 
     public static void StopMoving() => Quietly(() => Pi.GetIpcSubscriber<object>("vnavmesh.Path.Stop").InvokeAction());
 
@@ -36,18 +51,35 @@ internal static class Ipc
     {
         (string, int, int, int, int, int, int, bool, bool, string) entry =
             ("HousingScout", (int)world, city, ward1, 0, plot1, 1, false, false, string.Empty);
-        Pi.GetIpcSubscriber<(string, int, int, int, int, int, int, bool, bool, string), object>("Lifestream.GoToHousingAddress")
-            .InvokeAction(entry);
+        try
+        {
+            Pi.GetIpcSubscriber<(string, int, int, int, int, int, int, bool, bool, string), object>("Lifestream.GoToHousingAddress")
+                .InvokeAction(entry);
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Warning(ex, "Lifestream.GoToHousingAddress");
+        }
     }
 
     public static bool Teleport(uint aetheryte) =>
-        Pi.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport").InvokeFunc(aetheryte, 0);
+        Safe(() => Pi.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport").InvokeFunc(aetheryte, 0));
 
     /// <summary>住宅街の簡易エーテライトで移動します（近くのエーテライトまでは Lifestream が近づきます）。</summary>
-    public static bool HousingAethernetTeleport(uint housingAethernetRow) =>
-        Pi.GetIpcSubscriber<uint, bool>("Lifestream.HousingAethernetTeleportById").InvokeFunc(housingAethernetRow);
+    public static bool HousingAethernetTeleport(uint housingAethernetRow)
+    {
+        try
+        {
+            return Pi.GetIpcSubscriber<uint, bool>("Lifestream.HousingAethernetTeleportById").InvokeFunc(housingAethernetRow);
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log.Warning(ex, "Lifestream.HousingAethernetTeleportById");
+            return false;
+        }
+    }
 
-    public static bool LifestreamBusy() => Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc();
+    public static bool LifestreamBusy() => Safe(() => Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc());
 
     public static void AbortLifestream() => Quietly(() => Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction());
 
