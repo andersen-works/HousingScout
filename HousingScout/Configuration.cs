@@ -34,5 +34,11 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>看板を調べたらチャットに入札数を出す。</summary>
     public bool ChatOnPlacard { get; set; } = true;
 
+    /// <summary>抽選の回の基準（受付開始時刻, UTC）。看板の締切から自動で補正します。</summary>
+    public DateTime? CycleAnchorUtc { get; set; }
+
+    /// <summary>抽選の回（結果発表期間）が終わったら、その回に集めた記録を消す。</summary>
+    public bool ClearOnNewCycle { get; set; } = true;
+
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 }

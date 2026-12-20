@@ -65,6 +65,7 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand) { HelpMessage = help });
         CommandManager.AddHandler(ShortCommandName, new CommandInfo(OnCommand) { HelpMessage = help });
 
+        Framework.Update += OnUpdate;
         PluginInterface.UiBuilder.Draw += windowSystem.Draw;
         PluginInterface.UiBuilder.OpenMainUi += mainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi += mainWindow.Toggle;
@@ -72,6 +73,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        Framework.Update -= OnUpdate;
         PluginInterface.UiBuilder.Draw -= windowSystem.Draw;
         PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.Toggle;
@@ -84,6 +86,43 @@ public sealed class Plugin : IDalamudPlugin
         Runner.Dispose();
         Paissa.Dispose();
         ECommonsMain.Dispose();
+    }
+
+    private DateTime nextPrune = DateTime.MinValue;
+
+    /// <summary>1分ごとに、前の回（結果発表期間が終わった回）の記録を消します。</summary>
+    private void OnUpdate(IFramework framework)
+    {
+        if (DateTime.UtcNow < nextPrune)
+            return;
+        nextPrune = DateTime.UtcNow.AddMinutes(1);
+        if (!Configuration.ClearOnNewCycle)
+            return;
+        var removed = Store.PruneBefore(LotteryCycle.CurrentStartUtc(Configuration));
+        if (removed > 0)
+            Log.Information($"前の抽選の回の記録を {removed} 件消しました");
+    }
+
+    /// <summary>一覧から選んだ区画へ Lifestream で移動します（別ワールドでも可）。</summary>
+    internal void TravelTo(PlotRecord record)
+    {
+        if (Runner.Running)
+        {
+            Chat.Print("[HS] 実行中の処理を止めてから移動してください。");
+            return;
+        }
+
+        var district = Districts.Get(record.Territory);
+        if (district == null)
+            return;
+        if (!Ipc.Loaded("Lifestream"))
+        {
+            Chat.Print("[HS] Lifestream を有効にしてください。");
+            return;
+        }
+
+        Chat.Print($"[HS] {Districts.WorldName(record.World)} {Districts.Name(record.Territory)} {record.Ward + 1}区{record.Plot + 1}番地へ移動します。");
+        Ipc.GoToPlot(record.World, district.LifestreamCity, record.Ward + 1, record.Plot + 1);
     }
 
     private void OnWard(WardInfo info)
@@ -100,6 +139,12 @@ public sealed class Plugin : IDalamudPlugin
             return;
         var record = Store.ApplyPlacard(world, territory, ward, plot, info);
         LastPlacard = (territory, ward, plot, DateTime.UtcNow);
+        if (record.PhaseEndsUtc is { } end && info.Phase is LotteryPhase.Accepting or LotteryPhase.Results &&
+            LotteryCycle.Calibrate(Configuration, info.Phase == LotteryPhase.Accepting, end))
+        {
+            Configuration.Save();
+            Log.Information($"抽選の回の基準を {Configuration.CycleAnchorUtc:u} に補正しました");
+        }
         if (Configuration.ChatOnPlacard && info.PurchaseType == PurchaseType.Lottery)
         {
             var phase = info.Phase switch

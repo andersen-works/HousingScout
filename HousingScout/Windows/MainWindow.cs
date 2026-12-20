@@ -142,6 +142,13 @@ internal sealed class MainWindow : Window
         ImGui.SameLine();
         ImGui.Checkbox("L", ref showSize[2]);
 
+        var cycleStart = LotteryCycle.CurrentStartUtc(Config);
+        var entryEnd = LotteryCycle.EntryEndUtc(Config);
+        var cycleEnd = LotteryCycle.CycleEndUtc(Config);
+        ImGui.TextDisabled(DateTime.UtcNow < entryEnd
+            ? $"抽選: 受付中（締切 {entryEnd.ToLocalTime():MM/dd HH:mm}）／ 結果発表 {cycleEnd.ToLocalTime():MM/dd HH:mm} まで"
+            : $"抽選: 結果発表期間（{cycleEnd.ToLocalTime():MM/dd HH:mm} に次の回、記録は消えます）");
+
         var rows = Filtered().ToList();
         ImGui.Text($"{rows.Count} 区画（入札数の少ない順）");
         ImGui.SameLine();
@@ -167,7 +174,11 @@ internal sealed class MainWindow : Window
         foreach (var p in rows)
         {
             ImGui.TableNextRow();
-            Cell(Districts.WorldName(p.World));
+            ImGui.TableNextColumn();
+            if (ImGui.Selectable($"{Districts.WorldName(p.World)}##{p.Key}", false, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap))
+                plugin.TravelTo(p);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("クリックで Lifestream で移動");
             Cell(Districts.Name(p.Territory));
             Cell($"{p.Ward + 1}-{p.Plot + 1}");
             Cell(Districts.SizeName(p.Size));
@@ -331,6 +342,15 @@ internal sealed class MainWindow : Window
             Config.SkipCheckedWithinMinutes = Math.Clamp(skip, 0, 60 * 24 * 9);
             Config.Save();
         }
+
+        var clear = Config.ClearOnNewCycle;
+        if (ImGui.Checkbox("結果発表期間が終わったら、その回の記録を消す", ref clear))
+        {
+            Config.ClearOnNewCycle = clear;
+            Config.Save();
+        }
+
+        ImGui.TextDisabled("記録はキャラクター共通です（どのキャラでログインしても同じ一覧を使います）。");
 
         var chat = Config.ChatOnPlacard;
         if (ImGui.Checkbox("看板を調べたらチャットに入札数を出す", ref chat))
