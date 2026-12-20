@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Plugin.Services;
 
 namespace HousingScout.Automation;
@@ -100,7 +101,11 @@ internal sealed class Runner : IDisposable
         catch (Exception ex)
         {
             Plugin.Log.Error(ex, "automation failed");
-            Stop($"エラーで停止しました: {ex.Message}");
+            // 自前のエラー（InvalidOperationException に日本語の説明を入れたもの）以外は、場所も出す
+            var where = ex.StackTrace?.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Contains("HousingScout")) ?? string.Empty;
+            Stop(where.Length > 0 && ex.GetType() != typeof(InvalidOperationException) || ex.Message.StartsWith("Operation is not valid")
+                ? $"エラーで停止しました: {ex.GetType().Name}: {ex.Message} [{where}]（Status: {Status}）"
+                : $"エラーで停止しました: {ex.Message}");
         }
     }
 

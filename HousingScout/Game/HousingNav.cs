@@ -27,14 +27,22 @@ internal static class HousingNav
     {
         if (ShardCache.TryGetValue(territory, out var list))
             return list;
-        list = Plugin.DataManager.GetExcelSheet<HousingAethernet>()
-            .Where(h => h.TerritoryType.RowId == territory && h.Level.RowId != 0)
-            .Select(h =>
+        list = new List<Shard>();
+        try
+        {
+            foreach (var h in Plugin.DataManager.GetExcelSheet<HousingAethernet>())
             {
-                var level = h.Level.Value;
-                return new Shard(h.RowId, h.PlaceName.ValueNullable?.Name.ExtractText() ?? h.RowId.ToString(), new Vector3(level.X, level.Y, level.Z));
-            })
-            .ToList();
+                if (h.TerritoryType.RowId != territory || h.Level.ValueNullable is not { } level)
+                    continue;
+                var name = h.PlaceName.ValueNullable?.Name.ExtractText();
+                list.Add(new Shard(h.RowId, string.IsNullOrEmpty(name) ? h.RowId.ToString() : name, new Vector3(level.X, level.Y, level.Z)));
+            }
+        }
+        catch (System.Exception ex)
+        {
+            Plugin.Log.Warning(ex, "簡易エーテライトのデータを読めませんでした");
+        }
+
         ShardCache[territory] = list;
         return list;
     }
@@ -49,13 +57,21 @@ internal static class HousingNav
         if (MainCache.TryGetValue(territory, out var pos))
             return pos;
         pos = null;
-        foreach (var a in Plugin.DataManager.GetExcelSheet<Aetheryte>())
+        try
         {
-            if (!a.IsAetheryte || a.Territory.RowId != territory || a.Level.Count == 0 || a.Level[0].RowId == 0)
-                continue;
-            var level = a.Level[0].Value;
-            pos = (a.RowId, new Vector3(level.X, level.Y, level.Z));
-            break;
+            foreach (var a in Plugin.DataManager.GetExcelSheet<Aetheryte>())
+            {
+                if (!a.IsAetheryte || a.Territory.RowId != territory || a.Level.Count == 0)
+                    continue;
+                if (a.Level[0].ValueNullable is not { } level)
+                    continue;
+                pos = (a.RowId, new Vector3(level.X, level.Y, level.Z));
+                break;
+            }
+        }
+        catch (System.Exception ex)
+        {
+            Plugin.Log.Warning(ex, "エーテライトのデータを読めませんでした");
         }
 
         MainCache[territory] = pos;
